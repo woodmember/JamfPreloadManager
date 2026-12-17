@@ -3,6 +3,23 @@
 All notable changes to Jamf Preload Manager are documented here. Versions ending in `p` denote
 public builds.
 
+## 0.9.1p — 2026-12-17
+
+### Fixed
+- **"TLS certificate pinning failed" after Jamf Cloud certificate rotations.** The app no longer
+  pins the server's public key. Connections use standard macOS certificate validation plus a
+  strict match on the configured host, so routine Jamf Cloud key rotations no longer block
+  sign-in. Keys saved by earlier versions are cleared automatically on the next connection.
+
+### Changed
+- Removed the **Reset Saved TLS Pin** button from Settings (no longer needed).
+- TLS failures now report "TLS validation failed" and point to the server URL and certificate
+  trust.
+
+### Fixing an older version without upgrading
+Quit the app, then run:
+`defaults delete io.github.woodmember.JamfPreloadManager jamf.tlsPin.publicKeyHash.<your-host>`
+
 ## 0.9p — 2026-10-27
 
 ### Changed

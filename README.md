@@ -10,7 +10,7 @@ lock that configuration fleet-wide with a configuration profile.
 
 > Community project. Not affiliated with or endorsed by Jamf.
 
-> **⚠️ Beta software.** This is a **beta** release (v0.9p) — expect rough edges and please
+> **⚠️ Beta software.** This is a **beta** release (v0.9.1p) — expect rough edges and please
 > report issues.
 
 > **Device types:** Manages both **Computer** and **Mobile Device** inventory preload records —
@@ -57,7 +57,7 @@ lock that configuration fleet-wide with a configuration profile.
 - **Activity log** – every add/modify/delete is logged with the record's previous values so a
   mistake can be reversed.
 - **Multi-server** – save several Jamf tenants; credentials are kept per host.
-- **Secure by default** – credentials in the login Keychain, TLS public-key pinning per host,
+- **Secure by default** – credentials in the login Keychain, strict TLS validation per host,
   ephemeral OAuth tokens never written to disk.
 
 ---
@@ -328,10 +328,9 @@ Example lines:
 - **Credentials** live in the macOS **login Keychain** (Generic Password items), keyed per Jamf
   host. They are never written to source, CSVs, or plain files, and never embedded in a
   configuration profile.
-- **TLS public-key pinning** – the app pins the server's public key per host on first
-  connection and rejects mismatches on later requests. If the server legitimately rotates its
-  key, Settings provides a confirmation-based reset; macOS still validates the certificate and
-  hostname before the replacement key is saved.
+- **TLS validation** – every request is validated against the macOS trust store and must
+  match the configured Jamf host exactly. The app does not pin server keys, so routine Jamf
+  Cloud certificate rotations do not break sign-in.
 - **OAuth tokens** – obtained on demand via the client-credentials flow and never persisted.
 - **Least privilege** – bulk operations use the standard per-record endpoints, so the API role
   only needs the Inventory Preload privileges for the actions you perform.
@@ -373,7 +372,7 @@ notary profile; see [`docs/Notarization-HowTo.md`](docs/Notarization-HowTo.md).
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) for release notes. Current release: **0.9p**.
+See [CHANGELOG.md](CHANGELOG.md) for release notes. Current release: **0.9.1p**.
 
 ---
 
