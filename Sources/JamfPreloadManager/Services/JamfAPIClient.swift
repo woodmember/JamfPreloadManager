@@ -1,30 +1,18 @@
 import Foundation
-import CryptoKit
 import Security
 
 struct JamfAPIClient {
     let configuration: JamfConfiguration
     private let session: URLSession
-    private let pinningDelegate: TLSPinningDelegate?
     private let decoder = JSONDecoder()
 
     init(configuration: JamfConfiguration) {
-        let expectedHost = JamfConfiguration.host(from: configuration.normalizedServerURL) ?? configuration.hostKey
-        let delegate = TLSPinningDelegate(expectedHost: expectedHost)
-        self.configuration = configuration
-        self.pinningDelegate = delegate
-        self.session = Self.makePinnedSession(delegate: delegate)
+        self.init(configuration: configuration, session: Self.makeSession(for: configuration))
     }
 
     init(configuration: JamfConfiguration, session: URLSession) {
         self.configuration = configuration
         self.session = session
-        self.pinningDelegate = nil
-    }
-
-    static func clearPinnedKey(for configuration: JamfConfiguration) {
-        let host = JamfConfiguration.host(from: configuration.normalizedServerURL) ?? configuration.hostKey
-        UserDefaults.standard.removeObject(forKey: "jamf.tlsPin.publicKeyHash.\(host)")
     }
 
     func fetchRecord(serial: String) async throws -> PreloadRecord? {
@@ -268,10 +256,8 @@ struct JamfAPIClient {
 
             return (data, httpResponse)
         } catch {
-            if let urlError = error as? URLError,
-               urlError.code == .cancelled,
-               pinningDelegate?.consumePinMismatch() == true {
-                throw JamfAppError.network("TLS certificate pinning failed for \(configuration.hostKey).")
+            if let urlError = error as? URLError, urlError.code == .cancelled {
+                throw JamfAppError.network("TLS validation failed for \(configuration.hostKey). Check the server URL and that the certificate is trusted by macOS.")
             }
             if let error = error as? JamfAppError {
                 throw error
@@ -281,31 +267,23 @@ struct JamfAPIClient {
         }
     }
 
-    private static func makePinnedSession(delegate: TLSPinningDelegate) -> URLSession {
+    private static func makeSession(for configuration: JamfConfiguration) -> URLSession {
+        let expectedHost = JamfConfiguration.host(from: configuration.normalizedServerURL) ?? configuration.hostKey
+        // ponytail: drop leaf-key pins saved by older builds; remove once nobody runs < this version
+        UserDefaults.standard.removeObject(forKey: "jamf.tlsPin.publicKeyHash.\(expectedHost)")
+        let delegate = HostCheckingTrustDelegate(expectedHost: expectedHost)
         let sessionConfiguration = URLSessionConfiguration.ephemeral
         sessionConfiguration.waitsForConnectivity = true
         return URLSession(configuration: sessionConfiguration, delegate: delegate, delegateQueue: nil)
     }
 
-    private final class TLSPinningDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
+    /// Standard system trust evaluation, restricted to the configured host.
+    /// No leaf-key pinning: Jamf Cloud rotates certificates on its own schedule.
+    private final class HostCheckingTrustDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
         private let expectedHost: String
-        private let pinsKey: String
-        private let defaults: UserDefaults
-        private let lock = NSLock()
-        private var pinMismatchDetected = false
 
-        init(expectedHost: String, defaults: UserDefaults = .standard) {
+        init(expectedHost: String) {
             self.expectedHost = expectedHost
-            self.pinsKey = "jamf.tlsPin.publicKeyHash.\(expectedHost)"
-            self.defaults = defaults
-        }
-
-        func consumePinMismatch() -> Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            let detected = pinMismatchDetected
-            pinMismatchDetected = false
-            return detected
         }
 
         func urlSession(
@@ -325,41 +303,13 @@ struct JamfAPIClient {
                 return
             }
 
-            let policy = SecPolicyCreateSSL(true, expectedHost as CFString)
-            SecTrustSetPolicies(trust, policy)
+            SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, expectedHost as CFString))
 
             guard SecTrustEvaluateWithError(trust, nil) else {
                 completionHandler(.cancelAuthenticationChallenge, nil)
                 return
             }
 
-            guard let publicKey = SecTrustCopyKey(trust),
-                  let publicKeyData = SecKeyCopyExternalRepresentation(publicKey, nil) as Data?
-            else {
-                completionHandler(.cancelAuthenticationChallenge, nil)
-                return
-            }
-
-            let publicKeyHash = Data(SHA256.hash(data: publicKeyData)).base64EncodedString()
-
-            lock.lock()
-            let pinnedHash = defaults.string(forKey: pinsKey)
-            if let pinnedHash {
-                let matches = pinnedHash == publicKeyHash
-                lock.unlock()
-                if matches {
-                    completionHandler(.useCredential, URLCredential(trust: trust))
-                } else {
-                    lock.lock()
-                    pinMismatchDetected = true
-                    lock.unlock()
-                    completionHandler(.cancelAuthenticationChallenge, nil)
-                }
-                return
-            }
-
-            defaults.set(publicKeyHash, forKey: pinsKey)
-            lock.unlock()
             completionHandler(.useCredential, URLCredential(trust: trust))
         }
     }
